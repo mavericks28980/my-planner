@@ -22,4 +22,4 @@ A small offline planner for Android 8 and later: tasks, milestones, linked dates
 - `app/web` holds the screens and logic, `app/android` the Android wrapper.
 - Logic tests: `node --test app/test/core.test.js`
 - Build: run `app/android/build.sh` in Git Bash (uses the tools that come with Android Studio). Raise `CODE` in that file for each new version.
-- Keep your own copy of `app/android/planner.keystore` (it is not in this repository, and must stay private). Android only installs an update over the old app if it is signed with this same key.
+- Keep your own copies of `app/android/planner.keystore` and `app/android/keystore.pass` (they are not in this repository, and must stay private). Android only installs an update over the old app if it is signed with this same key.

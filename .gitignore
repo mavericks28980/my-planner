@@ -3,3 +3,4 @@ app/android/build/
 *.apk
 *.idsig
 .claude/
+keystore.pass

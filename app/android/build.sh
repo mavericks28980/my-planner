@@ -16,8 +16,12 @@ with zipfile.ZipFile('build/base.apk', 'a', zipfile.ZIP_DEFLATED) as z: z.write(
 PY
 "$BT/zipalign" -f 4 build/base.apk build/aligned.apk
 # The same key must sign every version, or Android refuses to update the installed app.
-[ -f planner.keystore ] || "$JAVA_HOME/bin/keytool" -genkeypair -keystore planner.keystore -storepass myplanner -alias planner -keyalg RSA -keysize 3072 -validity 20000 -dname "CN=My Planner"
-"$JAVA_HOME/bin/java" -jar "$BT/lib/apksigner.jar" sign --ks planner.keystore --ks-pass pass:myplanner --out ../../MyPlanner.apk build/aligned.apk
+# Its password is in keystore.pass. Neither file is in git: keep private copies of both.
+if [ ! -f planner.keystore ]; then
+  python -c "import secrets; open('keystore.pass', 'x', newline='').write(secrets.token_urlsafe(32))"
+  "$JAVA_HOME/bin/keytool" -genkeypair -keystore planner.keystore -storepass:file keystore.pass -alias planner -keyalg RSA -keysize 3072 -validity 20000 -dname "CN=My Planner"
+fi
+"$JAVA_HOME/bin/java" -jar "$BT/lib/apksigner.jar" sign --ks planner.keystore --ks-pass file:keystore.pass --out ../../MyPlanner.apk build/aligned.apk
 rm -f ../../MyPlanner.apk.idsig
 "$JAVA_HOME/bin/java" -jar "$BT/lib/apksigner.jar" verify --verbose ../../MyPlanner.apk | head -4
 ls -l ../../MyPlanner.apk
