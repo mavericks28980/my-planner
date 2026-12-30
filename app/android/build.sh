@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 export JAVA_HOME="${JAVA_HOME:-C:/Program Files/Android/Android Studio/jbr}"
 SDK="${ANDROID_HOME:-$(cygpath -m "$LOCALAPPDATA")/Android/Sdk}"; BT="$SDK/build-tools/36.0.0"; JAR="$SDK/platforms/android-36/android.jar"
-CODE=1; NAME=1.0
+CODE=2; NAME=1.1
 rm -rf build; mkdir -p build/classes build/gen
 "$BT/aapt2" compile --dir res -o build/res.zip
 "$BT/aapt2" link -o build/base.apk -I "$JAR" --manifest AndroidManifest.xml -A ../web --java build/gen --min-sdk-version 26 --target-sdk-version 35 --version-code $CODE --version-name $NAME build/res.zip

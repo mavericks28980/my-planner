@@ -1,6 +1,6 @@
 # My Planner
 
-A small offline planner for Android 8 and later: tasks, milestones, linked dates, costs, Gantt chart and dashboard.
+A small offline planner for Android 8 and later: tasks, milestones, linked dates, fixed or flexible end dates, people, costs, Gantt chart, dashboard and progress report.
 
 ## Install
 
@@ -12,6 +12,9 @@ A small offline planner for Android 8 and later: tasks, milestones, linked dates
 
 - Plans live only on the phone. Uninstalling the app erases them. Use Settings, Back up all plans.
 - To move plans to another phone, open the backup file there with My Planner.
+- The Gantt chart compares now with the original plan. The original dates are saved when you record your first progress, or when you tap "Save plan". Grey bars are the original plan, coloured bars are the dates now, and the dark part is done.
+- When you mark a task as done, tasks that wait for it follow the real finish date. You can correct that date in the task.
+- The People tab shows who is busy, free or double-booked within one plan, and offers unassigned tasks that fit into free time.
 - When a task runs late, open it and tap "Still working, finish today", or change its finish date. Tasks that wait for it move too.
 
 ## Changing the app

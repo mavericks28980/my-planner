@@ -184,6 +184,11 @@ public class MainActivity extends Activity {
             } catch (Exception e) { toast("Could not share the file"); }
         }
 
+        @JavascriptInterface public void shareText(String text) {
+            Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
+            runOnUiThread(() -> startActivity(Intent.createChooser(i, null)));
+        }
+
         @JavascriptInterface public void saveAs(String name, String mime, String b64) {
             try {
                 File f = stage(name, b64);
