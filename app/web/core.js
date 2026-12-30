@@ -81,9 +81,47 @@ const Core = (() => {
     }) };
   }
 
-  function stats(p, now = today()) {
-    const sch = schedule(p), n = { done: 0, late: 0, active: 0, next: 0 };
-    let s = Infinity, e = -Infinity, work = 0, did = 0, bs = Infinity, be = -Infinity, due = 0, planned = 0, spent = 0, likely = 0;
+  // ---- History. Each task keeps [day, progress, spent] and each other cost [day, spent], one entry per changed day. ----
+  function track(p, now = today()) {
+    let changed = false;
+    const note = (x, vals) => {
+      const log = x.log, last = log[log.length - 1];
+      if (vals.every((v, i) => v === (last ? last[i + 1] : 0))) return;
+      changed = true;
+      if (last && last[0] >= now) log[log.length - 1] = [last[0], ...vals]; else log.push([now, ...vals]);
+    };
+    if (p.since == null) { p.since = now; changed = true; } // nothing is known about spending or part-done work before this day
+    for (const t of p.tasks) note(t, [t.done, t.spent]);
+    for (const c of p.costs) note(c, [c.spent]);
+    return changed;
+  }
+  // The plan as it stood at the end of a past day, or as it should stand on a future day if the current dates hold.
+  function asOf(p, day, now = today()) {
+    if (day === now) return { plan: p, kind: 'today', known: true };
+    const sch = schedule(p), plan = { ...p }, at = (log, ok = () => true) => { let r = null; for (const e of log) if (e[0] <= day && ok(e)) r = e; return r; };
+    if (day < now) {
+      plan.tasks = p.tasks.map(t => {
+        const v = at(t.log), fin = t.done >= 100 ? t.fin ?? sch.get(t.id).e : null;
+        if (fin !== null && fin <= day) return { ...t, spent: v ? v[2] : 0 };
+        const part = at(t.log, e => e[1] < 100);
+        return { ...t, done: part ? part[1] : 0, fin: null, spent: v ? v[2] : 0 };
+      });
+      plan.costs = p.costs.map(c => { const v = at(c.log); return { ...c, spent: v ? v[1] : 0 }; });
+      return { plan, kind: 'past', known: p.since != null && day >= p.since };
+    }
+    plan.tasks = p.tasks.map(t => {
+      const r = sch.get(t.id); if (t.done >= 100 || r.s > day) return t;
+      if (r.e <= day) return { ...t, done: 100, fin: r.e, spent: Math.max(t.spent, t.cost) };
+      const f = countDays(r.s, day, p.skip) / countDays(r.s, r.e, p.skip);
+      return { ...t, done: Math.max(t.done, Math.min(99, Math.round(f * 100))), spent: Math.max(t.spent, t.cost * f) };
+    });
+    return { plan, kind: 'forecast', known: true };
+  }
+
+  // endOfDay counts the given day itself as worked; the live screens look at the day as it begins.
+  function stats(p, now = today(), endOfDay = false) {
+    const cut = endOfDay ? now : now - 1, sch = schedule(p), n = { done: 0, late: 0, active: 0, next: 0 };
+    let s = Infinity, e = -Infinity, work = 0, did = 0, bs = Infinity, be = -Infinity, costDue = 0, due = 0, planned = 0, spent = 0, likely = 0;
     const phases = new Map();
     const money = (a, b, finished) => { planned += a; spent += b; likely += finished ? (b || a) : Math.max(a, b); };
     for (const t of p.tasks) {
@@ -93,7 +131,8 @@ const Core = (() => {
       work += w; did += w * t.done / 100;
       const o = original(p, t.id), q = o || r; // what should be done by now is judged by the original plan
       if (o) { bs = Math.min(bs, o.s); be = Math.max(be, o.e); }
-      if (w) due += q.e < now ? w : q.s >= now ? 0 : w * Math.min(1, countDays(q.s, now - 1, p.skip) / countDays(q.s, q.e, p.skip));
+      const part = q.e <= cut ? 1 : q.s > cut ? 0 : Math.min(1, countDays(q.s, cut, p.skip) / countDays(q.s, q.e, p.skip));
+      due += w * part; costDue += t.cost * part;
       money(t.cost, t.spent, t.done >= 100);
       const k = t.phase || 'General', g = phases.get(k) || { name: k, s: Infinity, e: -Infinity, work: 0, did: 0, cost: 0, spent: 0, tasks: [] };
       g.s = Math.min(g.s, r.s); g.e = Math.max(g.e, r.e); g.work += w; g.did += w * t.done / 100; g.cost += t.cost; g.spent += t.spent; g.tasks.push(t);
@@ -109,7 +148,7 @@ const Core = (() => {
     // Rounding must never claim 100% while something is still open.
     let pct = work ? Math.round(did / work * 100) : total ? Math.round(n.done / total * 100) : 0;
     if (!all) pct = Math.min(pct, 99);
-    return { sch, n, total, all, base: be > 0 ? { s: bs, e: be } : null, slip: be > 0 ? e - be : 0, over: p.end != null && total ? e - p.end : null, s: total ? s : null, e: total ? e : null, pct, due: work ? Math.round(due / work * 100) : 0, planned, spent, likely, phases: list };
+    return { sch, n, total, all, base: be > 0 ? { s: bs, e: be } : null, slip: be > 0 ? e - be : 0, over: p.end != null && total ? e - p.end : null, s: total ? s : null, e: total ? e : null, pct, due: work ? Math.round(due / work * 100) : 0, planned, spent, likely, costDue, phases: list };
   }
 
   // Moves the whole plan. Linked tasks follow by themselves.
@@ -148,7 +187,7 @@ const Core = (() => {
       ['Do', 'Gather what is needed', 0, 3, [2]], ['Do', 'Main work', 0, 10, [3]], ['Do', 'Review progress', 0, 1, [4]],
       ['Finish', 'Fix remaining items', 0, 3, [5]], ['Finish', 'Project complete', 0, 0, [6]]] },
   };
-  const newTask = o => ({ id: uid(), name: '', phase: '', ms: false, start: today(), days: 1, deps: [], lag: 0, done: 0, fin: null, cost: 0, spent: 0, who: '', notes: '', ...o });
+  const newTask = o => ({ id: uid(), name: '', phase: '', ms: false, start: today(), days: 1, deps: [], lag: 0, done: 0, fin: null, cost: 0, spent: 0, who: '', notes: '', log: [], ...o });
 
   function create(key, name, date, budget, now = today()) {
     const T = TEMPLATES[key], first = Math.min(0, ...T.tasks.map(t => t[2]));
@@ -160,7 +199,7 @@ const Core = (() => {
       return newTask({ phase, name: nm, start: date + o, days: Math.max(1, d), ms: !days, lag: lag || 0 });
     });
     T.tasks.forEach((t, i) => tasks[i].deps = (t[4] || []).map(j => tasks[j].id));
-    return { id: uid(), name, type: key, budget: budget || 0, skip: T.skip || 0, end: null, people: [], base: null, tasks, costs: [], updated: Date.now() };
+    return { id: uid(), name, type: key, budget: budget || 0, skip: T.skip || 0, end: null, people: [], base: null, since: now, tasks, costs: [], updated: Date.now() };
   }
 
   // ---- Import: rebuild every record from known fields, so a damaged or foreign file cannot break the app ----
@@ -168,16 +207,19 @@ const Core = (() => {
   const num = (v, lo, hi, def = lo) => { v = Number(v); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : def; };
   const dayOr = v => typeof v === 'number' && v >= MIN_D && v <= MAX_D ? Math.round(v) : null; // a day number or nothing
   const okId = v => typeof v === 'string' && /^[\w-]{1,40}$/.test(v);
+  const logOf = (log, his) => { // history entries must be in date order and within limits
+    let last = -1; return (Array.isArray(log) ? log : []).slice(-3000).filter(e => Array.isArray(e) && e.length === his.length + 1 && dayOr(e[0]) !== null && e[0] > last && (last = e[0], true)).map(e => [dayOr(e[0]), ...his.map((max, i) => num(e[i + 1], 0, max))]);
+  };
   function clean(p) {
     if (!p || typeof p !== 'object' || !Array.isArray(p.tasks)) throw Error('Not a planner project');
     const ids = new Set();
     const tasks = p.tasks.slice(0, 2000).filter(t => t && typeof t === 'object').map(t => {
       const id = okId(t.id) && !ids.has(t.id) ? t.id : uid(); ids.add(id);
       return { id, name: str(t.name, 200) || 'Untitled', phase: str(t.phase, 60).trim(), ms: !!t.ms, start: Math.round(num(t.start, MIN_D, MAX_D, today())), days: Math.round(num(t.days, 1, 3650)),
-        deps: Array.isArray(t.deps) ? [...new Set(t.deps.filter(okId))] : [], lag: Math.round(num(t.lag, 0, 365)), done: Math.round(num(t.done, 0, 100)), fin: dayOr(t.fin), cost: num(t.cost, 0, 1e12), spent: num(t.spent, 0, 1e12), who: str(t.who, 80), notes: str(t.notes, 5000) };
+        deps: Array.isArray(t.deps) ? [...new Set(t.deps.filter(okId))] : [], lag: Math.round(num(t.lag, 0, 365)), done: Math.round(num(t.done, 0, 100)), fin: dayOr(t.fin), cost: num(t.cost, 0, 1e12), spent: num(t.spent, 0, 1e12), who: str(t.who, 80), notes: str(t.notes, 5000), log: logOf(t.log, [100, 1e12]) };
     });
     const out = { id: okId(p.id) ? p.id : uid(), name: str(p.name, 120) || 'Untitled plan', type: TEMPLATES[p.type] ? p.type : 'blank', budget: num(p.budget, 0, 1e12), skip: Math.round(num(p.skip, 0, 2)), end: dayOr(p.end), people: names((Array.isArray(p.people) ? p.people : []).map(n => str(n, 80)).join(',')).slice(0, 200), base: null, tasks,
-      costs: (Array.isArray(p.costs) ? p.costs : []).slice(0, 2000).filter(c => c && typeof c === 'object').map(c => ({ id: okId(c.id) ? c.id : uid(), name: str(c.name, 200) || 'Untitled', cost: num(c.cost, 0, 1e12), spent: num(c.spent, 0, 1e12) })), updated: num(p.updated, 0, 1e14, Date.now()) };
+      costs: (Array.isArray(p.costs) ? p.costs : []).slice(0, 2000).filter(c => c && typeof c === 'object').map(c => ({ id: okId(c.id) ? c.id : uid(), name: str(c.name, 200) || 'Untitled', cost: num(c.cost, 0, 1e12), spent: num(c.spent, 0, 1e12), log: logOf(c.log, [1e12]) })), since: dayOr(p.since), updated: num(p.updated, 0, 1e14, Date.now()) };
     if (p.base && typeof p.base === 'object' && p.base.dates && typeof p.base.dates === 'object') {
       const dates = {}; for (const id of ids) { const b = Object.hasOwn(p.base.dates, id) && p.base.dates[id]; if (Array.isArray(b) && dayOr(b[0]) !== null && dayOr(b[1]) !== null && b[0] <= b[1]) dates[id] = [dayOr(b[0]), dayOr(b[1])]; }
       if (Object.keys(dates).length) out.base = { at: dayOr(p.base.at) ?? today(), dates };
@@ -204,6 +246,6 @@ const Core = (() => {
     rows.push(['', 'Total', '', '', '', '', '', '', '', '', '', '', st.planned, st.spent, '']);
     return '\ufeff' + rows.map(r => r.map(q).join(',')).join('\r\n');
   }
-  return { toISO, fromISO, today, dow, uid, isWork, nextWork, endOf, countDays, schedule, snapshot, lockPlan, original, names, people, assign, unassign, workload, drivers, followers, status, stats, shift, TEMPLATES, newTask, create, clean, parseFile, toFile, csv };
+  return { toISO, fromISO, today, dow, uid, isWork, nextWork, endOf, countDays, schedule, snapshot, lockPlan, original, names, people, assign, unassign, workload, drivers, track, asOf, followers, status, stats, shift, TEMPLATES, newTask, create, clean, parseFile, toFile, csv };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

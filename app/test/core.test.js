@@ -17,7 +17,7 @@ test('gap, followers, circular links', () => {
 });
 test('stats', () => {
   const p = mk([{ id: 'a', start: 20000, days: 4, done: 100, cost: 100, spent: 120 }, { id: 'b', start: 20004, days: 4, cost: 50 }, { id: 'm', ms: true, start: 20003 }]);
-  p.costs.push({ id: 'x', name: 'x', cost: 10, spent: 0 });
+  p.costs.push({ id: 'x', name: 'x', cost: 10, spent: 0, log: [] });
   const s = C.stats(p, 20006); A.equal(s.pct, 50); A.equal(s.due, 75); A.deepEqual(s.n, { done: 1, late: 1, active: 1, next: 0 });
   A.deepEqual([s.planned, s.spent, s.likely], [160, 120, 180]); A.equal(C.stats(mk([])).pct, 0);
 });
@@ -67,3 +67,22 @@ test('drivers are only the tasks that decide the finish', () => {
   A.deepEqual(C.drivers(p).map(t => t.id), ['b', 'a']);
 });
 test('plans saved by version 1.0 still open', () => { const q = C.clean({ id: 'p', name: 'Old', tasks: [{ id: 'a', name: 'A', start: 20000, days: 2, done: 100, deps: [], who: 'Ravi' }], costs: [] }); A.deepEqual([q.end, q.base, q.people, q.tasks[0].fin], [null, null, [], null]); C.stats(q); C.workload(q); });
+test('any date: past from history, future from the dates', () => {
+  const p = mk([{ id: 'a', start: 20000, days: 10, cost: 100 }, { id: 'b', deps: ['a'], days: 10, cost: 200 }], { since: 20000 }), [a, b] = p.tasks;
+  p.costs.push({ id: 'x', name: 'Fuel', cost: 50, spent: 0, log: [] });
+  A.equal(C.track(p, 20000), false);
+  a.done = 30; a.spent = 20; C.track(p, 20003); a.done = 40; C.track(p, 20003); a.done = 80; a.spent = 90; p.costs[0].spent = 15; C.track(p, 20008);
+  a.done = 100; a.fin = 20011; C.track(p, 20012); A.equal(a.log.length, 3); A.equal(C.track(p, 20012), false);
+  const at = d => { const r = C.asOf(p, d, 20012), s = C.stats(r.plan, d, true); return [r.kind, r.known, r.plan.tasks.map(t => t.done).join(), s.spent]; };
+  A.deepEqual(at(20002), ['past', true, '0,0', 0]); A.deepEqual(at(20005), ['past', true, '40,0', 20]); A.deepEqual(at(20010), ['past', true, '80,0', 105]); A.deepEqual(at(20011), ['past', true, '100,0', 105]);
+  A.deepEqual(at(19990), ['past', false, '0,0', 0]); A.equal(at(20012)[0], 'today');
+  A.deepEqual(at(20016), ['forecast', true, '100,50', 205]); A.deepEqual(at(20021), ['forecast', true, '100,100', 305]);
+  A.equal(C.stats(C.asOf(p, 20021, 20012).plan, 20021, true).all, true); A.equal(b.done, 0); // the real plan is not touched
+  const q = mk([{ start: 20000, days: 10, cost: 100 }]); A.equal(C.stats(q, 20004, true).costDue, 50); A.equal(C.stats(q, 20004).costDue, 40);
+  A.deepEqual(C.parseFile(C.toFile([p])).projects[0].tasks[0].log, a.log);
+});
+test('history from version 1.1 starts on the day of the update', () => {
+  const p = C.clean({ tasks: [{ id: 'a', name: 'A', start: 20000, days: 5, done: 100, fin: 20003, spent: 9 }, { id: 'b', start: 20000, days: 20, done: 50 }] });
+  A.equal(p.since, null); A.equal(C.track(p, 20010), true); const r = C.asOf(p, 20005, 20010); A.deepEqual([r.known, ...r.plan.tasks.map(t => t.done)], [false, 100, 0]);
+  A.deepEqual(C.clean({ tasks: [{ log: [[20005, 10, 0], [20004, 5, 0], ['x'], [20006, 900, -1]] }] }).tasks[0].log, [[20005, 10, 0], [20006, 100, 0]]);
+});

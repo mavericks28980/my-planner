@@ -19,7 +19,7 @@ let db = { projects: [], cur: '', ui: {} };
   for (const get of sources) { try { const raw = get(); if (raw) { db = read(raw); break; } } catch (e) { console.warn('Could not read saved data', e); } }
 }
 function save(p) {
-  if (p) p.updated = Date.now();
+  if (p) { p.updated = Date.now(); Core.track(p); }
   const s = JSON.stringify(db);
   try { if (native) { if (!native.save(s)) throw Error('write failed'); } else localStorage.setItem('my-planner', s); }
   catch (e) { snack('Could not save. Check free space on your phone.'); }
@@ -135,8 +135,9 @@ const todayX = (p, st) => { if (!st.total || zoom === 'fit') return 0; const R =
 function gantt(p, st) {
   if (!st.total) return `<div class="pad">${nothing('No chart yet', 'Your Gantt chart appears once the plan has tasks.', `<button class="btn p" data-act="add">${ic('plus')}Add task</button>`)}</div>`;
   const on = cmp && !!st.base, R = Gantt.range(p, st, now(), on), px = pxFor(R), rows = Gantt.rowsOf(st), b = Gantt.body(p, st, rows, R, px, Gantt.VARS, now(), on);
-  const said = st.base ? `<b>${st.pct}% done</b>, original plan ${st.due}%. ${st.slip ? `Finish <b class="${st.slip > 0 ? 'red' : 'grn'}">${pl(Math.abs(st.slip), 'day')} ${st.slip > 0 ? 'later' : 'earlier'}</b> than planned.` : 'Finish as planned.'}` : 'Save these dates as your original plan to compare it with progress. This happens by itself when you record your first progress.';
+  const said = st.base ? `${st.slip ? `Finish <b class="${st.slip > 0 ? 'red' : 'grn'}">${pl(Math.abs(st.slip), 'day')} ${st.slip > 0 ? 'later' : 'earlier'}</b> than planned.` : 'Finish as planned.'}` : 'Save these dates as your original plan to compare it with progress. This happens by itself when you record your first progress.';
   return `<div class="gwrap" style="--side:${sideW()}px"><div class="gbar">${[['fit', 'Whole plan'], ['day', 'Days'], ['week', 'Weeks'], ['month', 'Months']].map(([k, n]) => `<button class="chip" data-act="zoom" data-k="${k}" aria-pressed="${zoom === k}">${n}</button>`).join('')}</div>
+  <div class="gprog"><div class="track" role="img" aria-label="${st.pct}% done, ${st.due}% expected by today"><i style="width:${st.pct}%"></i>${st.due ? `<u style="left:min(${st.due}%, 100% - 3px)"></u>` : ''}</div><p><b>${st.pct}% done</b><span class="dim">${st.due ? `Mark: ${st.due}% ${st.base ? 'planned' : 'expected'} by today` : 'Nothing due yet'}</span></p></div>
   <div class="gsum"><p>${said}</p><button class="chip" ${st.base ? `data-act="cmp" aria-pressed="${on}">Original plan` : 'data-act="lock">Save plan'}</button></div>
   <div class="gscroll"><div class="ggrid"><div class="gside ghead gcorner">Task</div><div class="ghead"><svg width="${b.w}" height="${Gantt.HH}">${Gantt.head(R, px, Gantt.VARS)}</svg></div>
   <div class="gside">${rows.map(r => r.g ? `<button class="gp" style="height:${r.h}px" tabindex="-1"><span style="-webkit-line-clamp:1">${esc(r.g.name)}</span></button>` : `<button data-act="edit" data-id="${r.t.id}" style="height:${r.h}px"><span>${esc(r.t.name)}</span></button>`).join('')}</div>
@@ -267,7 +268,7 @@ function editCost(id) {
   open(c ? 'Edit cost' : 'New cost', `<label for="c-name">Name</label><input id="c-name" maxlength="200" autocomplete="off" value="${esc(c ? c.name : '')}" placeholder="What is it for?"><p class="err" id="c-err" role="alert"></p><div class="g2">${moneyIn('c-cost', 'Planned cost', c && c.cost)}${moneyIn('c-spent', 'Spent', c && c.spent)}</div>`,
   `${c ? `<button class="btn d" data-act="delcost" aria-label="Delete">${ic('trash')}</button>` : ''}<button class="btn p" data-act="submit">Save</button>`, () => {
     const name = $('#c-name').value.trim(); if (!name) { $('#c-err').textContent = 'Give it a name first.'; return; }
-    const d = { name, cost: amount('c-cost'), spent: amount('c-spent') }; if (c) Object.assign(c, d); else p.costs.push({ id: Core.uid(), ...d });
+    const d = { name, cost: amount('c-cost'), spent: amount('c-spent') }; if (c) Object.assign(c, d); else p.costs.push({ id: Core.uid(), log: [], ...d });
     save(p); shut(); render(); });
   sheet.sync = null; sheet.del = () => { shut(); undoable(`Deleted "${c.name}"`, () => { p.costs = p.costs.filter(x => x !== c); save(p); render(); }); };
 }
@@ -314,7 +315,7 @@ function settings() {
 // ---------- share and export ----------
 const exportRow = (k, n, s) => `<div class="exp"><div><b>${n}</b><br><span class="dim sm">${s}</span></div><button class="ib" data-act="out" data-k="${k}" data-how="saveAs" aria-label="Save ${n}">${ic('save')}</button><button class="ib" data-act="out" data-k="${k}" data-how="share" aria-label="Share ${n}">${ic('share')}</button></div>`;
 function shareSheet() {
-  open('Share and export', proj().tasks.length ? `<div class="exp"><div><b>Progress report</b><br><span class="dim sm">One-page summary of where you are</span></div><button class="btn" data-act="brief">Open</button></div>${exportRow('image', 'Gantt chart picture', 'PNG, good for WhatsApp')}<div class="exp"><div><b>Full PDF report</b><br><span class="dim sm">Summary, chart, all tasks and costs</span></div><button class="btn" data-act="print">Print or PDF</button></div>${exportRow('csv', 'Task list for Excel', 'CSV, also opens in Google Sheets')}${exportRow('plan', 'Editable plan', 'Can be opened in My Planner on another phone')}` : `<p class="dim" style="padding:12px 0">Add a task first, then you can share this plan.</p>`);
+  open('Share and export', proj().tasks.length ? `<div class="exp"><div><b>Progress report</b><br><span class="dim sm">Progress, tasks and costs on any date</span></div><button class="btn" data-act="brief">Open</button></div>${exportRow('image', 'Gantt chart picture', 'PNG, good for WhatsApp')}<div class="exp"><div><b>Full PDF report</b><br><span class="dim sm">Summary, chart, all tasks and costs</span></div><button class="btn" data-act="print">Print or PDF</button></div>${exportRow('csv', 'Task list for Excel', 'CSV, also opens in Google Sheets')}${exportRow('plan', 'Editable plan', 'Can be opened in My Planner on another phone')}` : `<p class="dim" style="padding:12px 0">Add a task first, then you can share this plan.</p>`);
   sheet.sync = null;
 }
 const b64 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(s); };
@@ -334,25 +335,48 @@ async function out(k, how) {
   if (native) native[how](name, mime, b64(data));
   else { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: mime })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); }
 }
-// The short progress report: the same facts feed the screen, the text message and the one-page PDF.
-function brief(p) {
-  const st = Core.stats(p), N = st.n, t0 = now(), name = t => `${t.name} (${day(st.sch.get(t.id).e)}${t.who ? `, ${t.who}` : ''})`, sorted = f => p.tasks.filter(f).sort((a, b) => st.sch.get(a.id).e - st.sch.get(b.id).e), is = s => t => Core.status(t, st.sch.get(t.id), t0) === s;
-  const head = st.all ? 'All done' : st.over > 0 ? `Heading ${pl(st.over, 'day')} past the end date` : N.late ? `${pl(N.late, 'task')} late` : st.due - st.pct > 10 ? 'A little behind plan' : st.s > t0 ? 'Not started yet' : 'On track';
-  const facts = [['Progress', `${st.pct}% done, ${st.base ? 'original plan' : 'expected'} ${st.due}%`], ['Tasks', `${N.done} of ${st.total} done, ${N.active} in progress, ${N.late} late`],
+// The progress report for any day: the same facts feed the screen, the text message and the PDF.
+function brief(src, on = now()) {
+  const { plan: p, kind, known } = Core.asOf(src, on, now()), t0 = on, st = Core.stats(p, t0, kind !== 'today'), N = st.n, name = t => `${t.name} (${day(st.sch.get(t.id).e)}${t.who ? `, ${t.who}` : ''})`, sorted = f => p.tasks.filter(f).sort((a, b) => st.sch.get(a.id).e - st.sch.get(b.id).e), is = s => t => Core.status(t, st.sch.get(t.id), t0) === s;
+  const early = kind === 'past' && st.total && st.s > t0, head = st.all ? (kind === 'forecast' ? 'Should be all done' : 'All done') : early ? 'Not started yet' : kind === 'forecast' ? `Should be ${st.pct}% done` : st.over > 0 ? `Heading ${pl(st.over, 'day')} past the end date` : N.late ? `${pl(N.late, 'task')} late` : st.due - st.pct > 10 ? 'A little behind plan' : st.s > t0 ? 'Not started yet' : 'On track';
+  const facts = [['Progress', `${st.pct}% done, ${st.base ? 'original plan' : 'dates say'} ${st.due}%`], ['Tasks', `${N.done} of ${st.total} done, ${N.active} in progress, ${N.late} late`],
     ['Finish', `${day(st.e)}${st.slip ? `, ${pl(Math.abs(st.slip), 'day')} ${st.slip > 0 ? 'later' : 'earlier'} than planned` : st.base ? ', as planned' : ''}`]];
   if (p.end != null) facts.push(['End date', `${day(p.end)}, ${st.over > 0 ? `missed by ${pl(st.over, 'day')}` : st.over < 0 ? `${pl(-st.over, 'day')} to spare` : 'just in time'}`]);
-  if (p.budget || st.planned || st.spent) facts.push(['Money', `${cash(st.spent)} spent${p.budget ? ` of ${cash(p.budget)} budget` : ''}, likely total ${cash(st.likely)}`]);
   const w = Core.workload(p, t0).people, free = w.filter(x => x.next && x.next.s <= Core.nextWork(t0, p.skip)), clash = w.filter(x => x.clash.length);
-  if (w.length) facts.push(['People', [free.length ? `free now: ${free.map(x => x.name).join(', ')}` : 'everyone is busy', clash.length ? `double-booked: ${clash.map(x => x.name).join(', ')}` : ''].filter(Boolean).join('; ')]);
+  if (w.length) facts.push(['People', [free.length ? `free ${kind === 'today' ? 'now' : 'then'}: ${free.map(x => x.name).join(', ')}` : 'everyone is busy', clash.length ? `double-booked: ${clash.map(x => x.name).join(', ')}` : ''].filter(Boolean).join('; ')]);
+  // Money: what the tasks should have cost by this day against what was really spent.
+  const costs = !(p.budget || st.planned || st.spent) ? [] : [['Budget', p.budget ? cash(p.budget) : 'Not set'], ['Planned cost of tasks by then', cash(Math.round(st.costDue))], [kind === 'forecast' ? 'Expected spending by then' : 'Spent by then', known ? cash(Math.round(st.spent)) : 'Not recorded'],
+    ...(known && p.budget ? [[st.spent > p.budget ? 'Over budget by' : 'Budget left', cash(Math.abs(Math.round(p.budget - st.spent)))]] : []), ['Total planned cost', cash(st.planned)], ...(kind === 'today' ? [['Likely total', cash(st.likely)]] : [])].map(([k, v]) => [kind === 'today' ? k.replace('by then', 'so far') : k, v]);
+  const spentIn = known ? [...st.phases.map(g => [g.name, g.cost, g.spent]), ['Other costs', ...['cost', 'spent'].map(k => p.costs.reduce((s, c) => s + c[k], 0))]].filter(x => x[1] || x[2]) : [];
+  const all = st.phases.map(g => [g.name, g.pct, g.tasks.map(t => { const r = st.sch.get(t.id); return { t, r, s: Core.status(t, r, t0) }; })]);
+  const note = kind === 'forecast' ? 'A forecast. It assumes that every task keeps to its current dates and planned cost.' : !known ? `The app started recording daily progress and spending on ${day(src.since)}. Before that it only knows which tasks were finished and when.` : '';
   const lists = [['Late', sorted(is('late'))], ['In progress', sorted(is('active'))], ['Coming up', sorted(t => is('next')(t) && !t.ms).slice(0, 4)], ['Next milestones', sorted(t => t.ms && t.done < 100).slice(0, 3)], ['Recently finished', p.tasks.filter(t => t.fin != null && t.fin >= t0 - 7 && t.done >= 100).sort((a, b) => b.fin - a.fin)]].filter(x => x[1].length).map(([n, ts]) => [n, ts.slice(0, 6).map(name), ts.length - 6]);
-  return { st, head, facts, lists };
+  return { st, head, facts, lists, costs, spentIn, all, note, kind, on, by: kind === 'today' ? 'by now' : 'by then' };
 }
-const briefText = p => { const b = brief(p); return [`${p.name}: progress on ${dt(now(), { year: 'numeric' })}`, b.head, '', ...b.facts.map(([k, v]) => `${k}: ${v}`), ...b.lists.flatMap(([n, l, more]) => ['', `${n}:`, ...l.map(x => `- ${x}`), ...(more > 0 ? [`- and ${more} more`] : [])])].join('\n'); };
-const briefHtml = p => { const b = brief(p); return `<div class="pv"><span>Planned by now</span><b>${b.st.due}%</b><div><i style="width:${b.st.due}%;background:#8a919d"></i></div><span>Done</span><b>${b.st.pct}%</b><div><i style="width:${b.st.pct}%;background:#257de0"></i></div></div><dl class="kv">${b.facts.slice(1).map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>${b.lists.map(([n, l, more]) => `<h3>${n}</h3><ul>${l.map(x => `<li>${esc(x)}</li>`).join('')}${more > 0 ? `<li>and ${more} more</li>` : ''}</ul>`).join('')}`; };
-function briefSheet() { const p = proj(), b = brief(p); open('Progress report', `<h2 class="bh${!b.st.all && (b.st.over > 0 || b.st.n.late) ? ' red' : ''}">${esc(b.head)}</h2><p class="dim sm">${esc(p.name)}, ${dt(now(), { year: 'numeric' })}</p><div class="brief">${briefHtml(p)}</div>`, `<button class="btn" data-act="briefpdf">PDF</button><button class="btn p" data-act="brieftext">${ic('share')}Send as text</button>`); sheet.sync = null; }
+const full = d => dt(d, { year: 'numeric' }), WHAT = { past: 'Status on', today: 'Status today,', forecast: 'Forecast for' };
+const briefText = (p, on) => { const b = brief(p, on); return [`${p.name}: ${WHAT[b.kind].toLowerCase()} ${full(b.on)}`, b.head, '', ...b.facts.map(([k, v]) => `${k}: ${v}`), ...(b.costs.length ? ['', 'Money:', ...b.costs.map(([k, v]) => `- ${k}: ${v}`)] : []), ...b.lists.flatMap(([n, l, more]) => ['', `${n}:`, ...l.map(x => `- ${x}`), ...(more > 0 ? [`- and ${more} more`] : [])]), ...(b.note ? ['', b.note] : [])].join('\n'); };
+const kv = rows => `<dl class="kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;
+const briefHtml = b => `${b.note ? `<p class="note">${esc(b.note)}</p>` : ''}<div class="pv"><span>Planned ${b.by}</span><b>${b.st.due}%</b><div><i style="width:${b.st.due}%;background:#8a919d"></i></div><span>${b.kind === 'forecast' ? 'Expected' : 'Done'}</span><b>${b.st.pct}%</b><div><i style="width:${b.st.pct}%;background:#257de0"></i></div></div>${kv(b.facts.slice(1))}
+  ${b.costs.length ? `<h3>Money</h3>${kv(b.costs)}${b.spentIn.length ? `<table class="bt"><tr><th>Where</th><th>Planned total</th><th>${b.kind === 'forecast' ? 'Expected spent' : 'Spent'}</th></tr>${b.spentIn.map(([n, c, s]) => `<tr><td>${esc(n)}</td><td>${cash(c)}</td><td>${cash(Math.round(s))}</td></tr>`).join('')}</table>` : ''}` : ''}
+  ${b.lists.map(([n, l, more]) => `<h3>${n}</h3><ul>${l.map(x => `<li>${esc(x)}</li>`).join('')}${more > 0 ? `<li>and ${more} more</li>` : ''}</ul>`).join('')}
+  <h3>All tasks</h3><table class="bt"><tr><th>Task</th><th>Status</th><th>Done</th></tr>${b.all.map(([n, pct, ts]) => `<tr class="g"><td colspan="2">${esc(n)}</td><td>${pct}%</td></tr>${ts.map(({ t, r, s }) => `<tr><td>${esc(t.name)}<br><small>${span(r)}</small></td><td${s === 'late' ? ' class="red"' : s === 'done' ? ' class="grn"' : ''}>${WORD[s]}</td><td>${t.ms ? '' : `${t.done}%`}</td></tr>`).join('')}`).join('')}</table>`;
+let repDay = null;
+function briefSheet() {
+  const p = proj(), st = Core.stats(p), t = now(), eom = Date.UTC(...(d => [d.getUTCFullYear(), d.getUTCMonth() + 1, 0])(new Date(t * 864e5))) / 864e5; repDay = t;
+  const quick = [['Today', t], ['A week ago', t - 7], ['In a week', t + 7], ['Month end', eom], ...(st.total && st.e > t ? [['Finish', st.e]] : [])];
+  open('Progress report', `<label for="r-date" style="margin-top:6px">Show the status on</label><input id="r-date" type="date" min="2000-01-01" max="2099-12-31" value="${Core.toISO(t)}"><div class="chips" style="padding:8px 0 0;margin:0">${quick.map(([n, d]) => `<button class="chip" data-act="repday" data-k="${d}">${n}</button>`).join('')}</div><div class="brief" id="r-out" aria-live="polite"></div>`,
+    `<button class="btn" data-act="briefpdf">PDF</button><button class="btn p" data-act="brieftext">${ic('share')}Send as text</button>`);
+  sheet.sync = () => {
+    const d = Core.fromISO($('#r-date').value); repDay = d;
+    for (const b of sheet.querySelectorAll('[data-act=repday]')) b.setAttribute('aria-pressed', +b.dataset.k === d);
+    if (d === null) { $('#r-out').innerHTML = '<p class="err">Choose a valid date.</p>'; return; }
+    const b = brief(p, d); $('#r-out').innerHTML = `<p class="dim sm" style="margin-top:18px">${WHAT[b.kind]} ${full(d)}</p><h2 class="bh${!b.st.all && b.kind !== 'forecast' && b.st.n.late ? ' red' : ''}">${esc(b.head)}</h2>${briefHtml(b)}`;
+  };
+  sheet.sync();
+}
 const PAGE = '@page{margin:14mm 12mm}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{font:11pt/1.4 Roboto,Arial,sans-serif;color:#15181d;margin:0}h1{font-size:22pt;margin:0}p{margin:2pt 0;color:#5b626d}';
-const briefPage = p => { const b = brief(p); return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(p.name)}</title><style>${PAGE}h2{font-size:15pt;margin:14pt 0 8pt}h3{font-size:12pt;margin:14pt 0 3pt}ul{margin:0;padding-left:16pt}.kv{display:grid;grid-template-columns:90pt 1fr;gap:5pt 10pt;margin:14pt 0 0}dt{color:#5b626d}dd{margin:0;font-weight:600}.pv{display:grid;grid-template-columns:90pt 40pt 1fr;gap:6pt 10pt;align-items:center}.pv div{background:#f3f4f6;height:10pt;border-radius:5pt;overflow:hidden}.pv i{display:block;height:100%}</style></head><body><h1>${esc(p.name)}</h1><p>Progress report, ${dt(now(), { year: 'numeric' })}</p><h2>${esc(b.head)}</h2>${briefHtml(p)}</body></html>`; };
-async function sendText() { const t = briefText(proj()); if (native) return native.shareText(t); try { await navigator.clipboard.writeText(t); snack('Copied'); } catch (e) { snack('Could not copy.'); } }
+const briefPage = (p, on) => { const b = brief(p, on); return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(p.name)}</title><style>${PAGE}h2{font-size:15pt;margin:14pt 0 8pt}h3{font-size:12pt;margin:14pt 0 3pt;break-after:avoid}ul{margin:0;padding-left:16pt}.kv{display:grid;grid-template-columns:170pt 1fr;gap:4pt 10pt;margin:8pt 0 0}dt{color:#5b626d}dd{margin:0;font-weight:600}.pv{display:grid;grid-template-columns:90pt 40pt 1fr;gap:6pt 10pt;align-items:center;margin-top:10pt}.pv div{background:#f3f4f6;height:10pt;border-radius:5pt;overflow:hidden}.pv i{display:block;height:100%}.bt{width:100%;border-collapse:collapse;font-size:9.5pt;margin-top:6pt}.bt th,.bt td{text-align:left;padding:3.5pt 4pt;border-bottom:1px solid #e3e5e9;vertical-align:top}.bt th+th,.bt td+td{text-align:right}.bt tr{break-inside:avoid}.bt .g td{font-weight:700;background:#f3f4f6}.bt small{color:#5b626d}.red{color:#cf2f30}.grn{color:#0a8a1d}</style></head><body><h1>${esc(p.name)}</h1><p>${WHAT[b.kind]} ${full(b.on)}</p><h2>${esc(b.head)}</h2>${briefHtml(b)}</body></html>`; };
+async function sendText() { if (repDay === null) return; const t = briefText(proj(), repDay); if (native) return native.shareText(t); try { await navigator.clipboard.writeText(t); snack('Copied'); } catch (e) { snack('Could not copy.'); } }
 function report(p) {
   const st = Core.stats(p), rows = Gantt.rowsOf(st), W = 1050, parts = [];
   let cur = [], h = 0; for (const r of rows) { if (h + r.h > 1050 && cur.length) { parts.push(cur); cur = []; h = 0; } cur.push(r); h += r.h; } parts.push(cur);
@@ -372,7 +396,7 @@ function print(html = report(proj())) {
 function importText(text) {
   let r; try { r = Core.parseFile(text); if (!r.projects.length) throw Error('empty'); } catch (e) { return ask('This file cannot be opened', 'Choose a .json file that was saved or shared from My Planner.', [['OK']]); }
   const clash = r.projects.filter(p => db.projects.some(x => x.id === p.id));
-  const add = keep => undoable(r.projects.length === 1 ? `Opened "${r.projects[0].name}"` : `Opened ${r.projects.length} plans`, () => {
+  const add = keep => undoable((r.projects.forEach(p => Core.track(p)), r.projects.length === 1) ? `Opened "${r.projects[0].name}"` : `Opened ${r.projects.length} plans`, () => {
     for (const p of r.projects) { const i = db.projects.findIndex(x => x.id === p.id); if (i < 0) db.projects.push(p); else if (keep) { p.id = Core.uid(); p.name += ' (copy)'; db.projects.push(p); } else db.projects[i] = p; }
     shut(); if (r.projects.length === 1) go(r.projects[0].id); else go(null); });
   if (clash.length) ask(clash.length === 1 ? 'You already have this plan' : `You already have ${clash.length} of these plans`, 'Replacing overwrites your version with the one in the file.', [['Keep both', () => add(true), 'p'], ['Replace mine', () => add(false), 'd'], ['Cancel']]); else add(false);
@@ -384,7 +408,7 @@ const ACT = {
   home: () => go(null), open: d => { gx = null; gy = 0; go(d.id); }, new: () => { open('New plan', tplList()); sheet.sync = null; }, create: d => createSheet(d.k), settings, share: shareSheet, planmenu: planMenu,
   tab: d => { if (tab !== d.k) { tab = d.k; db.ui.tab = tab; save(); render(); main.scrollTop = 0; } }, filter: d => { filter = d.k; render(); }, zoom: d => { zoom = d.k; db.ui.zoom = zoom; gx = null; save(); render(); },
   cmp: () => { cmp = !cmp; db.ui.cmp = cmp; gx = null; save(); render(); }, lock: () => { const p = proj(); undoable('Original plan saved', () => { p.base = Core.snapshot(p); save(p); render(); }); }, relock: () => { shut(); ACT.lock(); },
-  brief: briefSheet, brieftext: sendText, briefpdf: () => print(briefPage(proj())), addperson: () => editPerson(), person: d => editPerson(d.k), delperson: () => sheet.del(),
+  brief: briefSheet, brieftext: sendText, briefpdf: () => { if (repDay !== null) print(briefPage(proj(), repDay)); }, repday: d => { $('#r-date').value = Core.toISO(+d.k); sheet.sync(); }, addperson: () => editPerson(), person: d => editPerson(d.k), delperson: () => sheet.del(),
   give: d => { const p = proj(), t = p.tasks.find(x => x.id === d.id); undoable(`${d.k} will do ${t.name}`, () => { Core.assign(t, d.k); save(p); render(); }); },
   who: d => { const t = { who: $('#f-who').value }, on = Core.names(t.who).some(n => n.toLowerCase() === d.k.toLowerCase()); Core[on ? 'unassign' : 'assign'](t, d.k); $('#f-who').value = t.who; sheet.sync(); },
   add: () => editTask(), edit: d => editTask(d.id, d.p), addcost: () => editCost(), editcost: d => editCost(d.id),
@@ -405,5 +429,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && dr
 
 // Called by the Android app. onBack returns true when it handled the back button.
 window.planner = { importText, onBack() { if (askEl.open) askEl.close(); else if (sheet.open) tryShut(); else if (pid) go(null); else return false; return true; } };
+// Start the daily history of plans that were made before the app kept one.
+if (db.projects.map(p => Core.track(p)).some(Boolean)) save();
 render(); native?.ready();
 }

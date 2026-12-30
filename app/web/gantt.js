@@ -45,6 +45,7 @@ const Gantt = (() => {
         const x = (r.g.s - R.a) * px, x2 = (r.g.e - R.a + 1) * px;
         back += `<rect y="${y}" width="${w}" height="${r.h}" fill="${C.soft}"/>`;
         bars += `<path d="M${x} ${mid + 6}V${mid - 3}H${x2}V${mid + 6}L${x2 - Math.min(5, (x2 - x) / 2)} ${mid + 1}H${x + Math.min(5, (x2 - x) / 2)}Z" fill="${C.dim}"/>`;
+        const end = x2 + 40 > w; if (r.g.pct) bars += `<text x="${end ? x - 6 : x2 + 6}" text-anchor="${end ? 'end' : 'start'}" y="${mid + 5}" font-size="12" font-weight="600" fill="${C.ink}">${r.g.pct}%</text>`;
       } else {
         const t = r.t, q = st.sch.get(t.id), s = Core.status(t, q, now), x = (q.s - R.a) * px, bw = Math.max(4, (q.e - q.s + 1) * px);
         pos.set(t.id, { y: mid, x, x2: x + bw, cx: x + px / 2 });
@@ -52,9 +53,10 @@ const Gantt = (() => {
         const tip = `<title>${esc(t.name)}</title>`, late = s === 'late', slip = o ? q.e - o.e : 0;
         // The original plan sits under the current dates as a thin grey bar, or a hollow diamond for a milestone.
         if (o) { const ox = (o.s - R.a) * px, ow = Math.max(4, (o.e - o.s + 1) * px); bars += t.ms ? (slip ? `<path d="M${ox + px / 2} ${mid - 8}l8 8l-8 8l-8 -8Z" fill="${C.bg}" stroke="${C.arrow}" stroke-width="1.5"/>` : '') : `<rect x="${ox}" y="${py}" width="${ow}" height="6" rx="${Math.min(3, ow / 2)}" fill="${C.plan}"/>`; }
-        const note = late ? 'Late' : slip ? slipText(slip) : '';
+        const pct = !t.ms && (t.done > 0 || late || s === 'active') ? `${t.done}%` : '', note = late ? 'Late' : slip ? slipText(slip) : '';
         // Near the right edge there is no room after the bar, so the note goes before it.
-        const label = (lx, first) => note ? `<text x="${lx + 54 > w ? first - 8 : lx}"${lx + 54 > w ? ' text-anchor="end"' : ''} y="${mid + 4}" font-size="12" font-weight="600" fill="${late || slip > 0 ? C.late : C.good}" stroke="${C.bg}" stroke-width="4" paint-order="stroke">${note}</text>` : '';
+        const lw = (pct + note).length * 7 + 6, flip = (lx, first) => lx + lw <= w ? [lx, 'start'] : first - 8 >= lw ? [first - 8, 'end'] : [w - 4, 'end'];
+        const label = (lx, first) => pct || note ? `<text x="${flip(lx, first)[0]}" text-anchor="${flip(lx, first)[1]}" y="${mid + 4}" font-size="12" font-weight="600" fill="${late || slip > 0 ? C.late : C.good}" stroke="${C.bg}" stroke-width="4" paint-order="stroke">${pct ? `<tspan fill="${C.ink}">${pct}</tspan>${note ? ' ' : ''}` : ''}${note}</text>` : '';
         if (t.ms) { const c = x + px / 2, z = 9; bars += label(c + 14, Math.min(c, o ? (o.s - R.a) * px + px / 2 : c) - 8); bars += `<g data-act="edit" data-id="${esc(t.id)}">${tip}<rect x="${c - 22}" y="${y}" width="44" height="${r.h}" fill="transparent"/><path d="M${c} ${mid - z}L${c + z} ${mid}L${c} ${mid + z}L${c - z} ${mid}Z" fill="${s === 'done' ? C.good : s === 'late' ? C.late : C.mile}"/></g>`; }
         else {
           const pw = bw * t.done / 100, cut = 'b' + t.id;
