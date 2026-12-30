@@ -1,0 +1,161 @@
+// Pure planning logic: dates, scheduling, statistics, templates, import checks.
+// Dates are whole day numbers (days since 1970-01-01), so time zones and DST cannot shift them.
+const Core = (() => {
+  const DAY = 864e5, MIN_D = 10957, MAX_D = 47482; // 2000-01-01 .. 2100-01-01
+  const toISO = d => new Date(d * DAY).toISOString().slice(0, 10);
+  const fromISO = s => {
+    const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(s || '');
+    if (!m) return null;
+    const d = Date.UTC(+m[1], m[2] - 1, +m[3]) / DAY;
+    return d >= MIN_D && d <= MAX_D ? d : null;
+  };
+  const today = () => { const n = new Date(); return Date.UTC(n.getFullYear(), n.getMonth(), n.getDate()) / DAY; };
+  const dow = d => (d + 4) % 7; // 0 = Sunday
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+  // skip: 0 = every day is a working day, 1 = Sundays off, 2 = Saturdays and Sundays off
+  const isWork = (d, skip) => !(skip >= 1 && dow(d) === 0) && !(skip >= 2 && dow(d) === 6);
+  const nextWork = (d, skip) => { while (!isWork(d, skip)) d++; return d; };
+  const endOf = (s, days, skip) => { let d = s; for (let n = 1; n < days; n++) d = nextWork(d + 1, skip); return d; };
+  const countDays = (s, e, skip) => { let n = 0; for (let d = s; d <= e; d++) if (isWork(d, skip)) n++; return Math.max(1, n); };
+
+  // Works out {s, e} for every task. A linked task starts the day after the last task it waits for,
+  // plus its gap. A linked milestone falls on the day that last task finishes, plus its gap.
+  function schedule(p) {
+    const by = new Map(p.tasks.map(t => [t.id, t])), out = new Map(), busy = new Set();
+    const visit = t => {
+      if (out.has(t.id)) return out.get(t.id);
+      busy.add(t.id);
+      const ends = t.deps.filter(i => by.has(i) && !busy.has(i)).map(i => visit(by.get(i)).e);
+      let r;
+      if (t.ms) { const s = ends.length ? Math.max(...ends) + t.lag : t.start; r = { s, e: s }; }
+      else {
+        const s = nextWork(ends.length ? Math.max(...ends) + 1 + t.lag : t.start, p.skip);
+        r = { s, e: endOf(s, t.days, p.skip) };
+      }
+      busy.delete(t.id); out.set(t.id, r); return r;
+    };
+    p.tasks.forEach(visit);
+    return out;
+  }
+
+  // Every task that directly or indirectly waits for `id` (these cannot be chosen as its predecessors).
+  function followers(p, id) {
+    const seen = new Set([id]); let grew = true;
+    while (grew) { grew = false; for (const t of p.tasks) if (!seen.has(t.id) && t.deps.some(d => seen.has(d))) { seen.add(t.id); grew = true; } }
+    return seen;
+  }
+
+  const status = (t, r, now) => t.done >= 100 ? 'done' : r.e < now ? 'late' : t.done > 0 || (!t.ms && r.s <= now) ? 'active' : 'next';
+
+  function stats(p, now = today()) {
+    const sch = schedule(p), n = { done: 0, late: 0, active: 0, next: 0 };
+    let s = Infinity, e = -Infinity, work = 0, did = 0, due = 0, planned = 0, spent = 0, likely = 0;
+    const phases = new Map();
+    const money = (a, b, finished) => { planned += a; spent += b; likely += finished ? (b || a) : Math.max(a, b); };
+    for (const t of p.tasks) {
+      const r = sch.get(t.id), w = t.ms ? 0 : t.days;
+      n[status(t, r, now)]++;
+      s = Math.min(s, r.s); e = Math.max(e, r.e);
+      work += w; did += w * t.done / 100;
+      if (w) due += r.e < now ? w : r.s >= now ? 0 : Math.min(w, countDays(r.s, now - 1, p.skip));
+      money(t.cost, t.spent, t.done >= 100);
+      const k = t.phase || 'General', g = phases.get(k) || { name: k, s: Infinity, e: -Infinity, work: 0, did: 0, cost: 0, spent: 0, tasks: [] };
+      g.s = Math.min(g.s, r.s); g.e = Math.max(g.e, r.e); g.work += w; g.did += w * t.done / 100; g.cost += t.cost; g.spent += t.spent; g.tasks.push(t);
+      phases.set(k, g);
+    }
+    for (const c of p.costs) money(c.cost, c.spent, false);
+    const list = [...phases.values()].sort((a, b) => a.s - b.s || a.e - b.e);
+    for (const g of list) {
+      g.tasks.sort((a, b) => sch.get(a.id).s - sch.get(b.id).s || sch.get(a.id).e - sch.get(b.id).e);
+      g.pct = g.work ? Math.round(g.did / g.work * 100) : Math.round(g.tasks.filter(t => t.done >= 100).length / g.tasks.length * 100);
+    }
+    const total = p.tasks.length, all = total > 0 && n.done === total;
+    // Rounding must never claim 100% while something is still open.
+    let pct = work ? Math.round(did / work * 100) : total ? Math.round(n.done / total * 100) : 0;
+    if (!all) pct = Math.min(pct, 99);
+    return { sch, n, total, all, s: total ? s : null, e: total ? e : null, pct, due: work ? Math.round(due / work * 100) : 0, planned, spent, likely, phases: list };
+  }
+
+  // Moves the whole plan. Linked tasks follow by themselves.
+  const shift = (p, by) => { for (const t of p.tasks) t.start += by; };
+
+  // ---- Templates. Task: [phase, name, day offset, days (0 = milestone), indexes it waits for, gap] ----
+  const TEMPLATES = {
+    blank: { name: 'Blank plan', hint: 'Start with an empty list', ask: 'Start date', ahead: 0, tasks: [] },
+    trip: { name: 'Vacation', hint: 'Bookings, packing and the trip', ask: 'Departure date', event: 1, ahead: 45, tasks: [
+      ['Plan', 'Choose destination and dates', -45, 4], ['Plan', 'Set the budget', -45, 3], ['Plan', 'Check passports and visas', -41, 7],
+      ['Book', 'Book travel tickets', -40, 3, [0, 1]], ['Book', 'Book hotels', -36, 4, [3]], ['Book', 'Buy travel insurance', -31, 1], ['Book', 'Bookings complete', -30, 0, [3, 4]],
+      ['Prepare', 'Plan daily itinerary', -20, 5], ['Prepare', 'Arrange money and cards', -10, 2], ['Prepare', 'Shop for essentials', -9, 3], ['Prepare', 'Pack bags', -3, 2],
+      ['Trip', 'Departure', 0, 0], ['Trip', 'On vacation', 0, 7], ['Trip', 'Return home', 0, 0, [12]]] },
+    party: { name: 'Birthday party', hint: 'Guests, venue, food and the day', ask: 'Party date', event: 1, ahead: 30, tasks: [
+      ['Plan', 'Decide theme and budget', -30, 2], ['Plan', 'Make guest list', -30, 3], ['Plan', 'Book the venue', -28, 4, [0]], ['Plan', 'Venue confirmed', -24, 0, [2]],
+      ['Invite', 'Send invitations', -23, 2, [1, 2]], ['Invite', 'Confirm who is coming', -9, 3],
+      ['Food and fun', 'Order the cake', -12, 1], ['Food and fun', 'Arrange food and drinks', -14, 4], ['Food and fun', 'Plan games and music', -12, 3], ['Food and fun', 'Buy decorations and return gifts', -8, 4],
+      ['Party day', 'Decorate the venue', -1, 1], ['Party day', 'Birthday party', 0, 0], ['Party day', 'Clean up and thank guests', 1, 1]] },
+    house: { name: 'House construction', hint: 'From drawings to moving in', ask: 'Start date', ahead: 0, skip: 1, tasks: [
+      ['Design and approvals', 'Finalise drawings and estimate', 0, 20], ['Design and approvals', 'Get building approval', 0, 25, [0]], ['Design and approvals', 'Choose contractor', 0, 10, [0]], ['Design and approvals', 'Ready to build', 0, 0, [1, 2]],
+      ['Foundation', 'Clear site and excavate', 0, 8, [3]], ['Foundation', 'Foundation and plinth', 0, 21, [4]],
+      ['Structure', 'Columns and walls', 0, 30, [5], 5], ['Structure', 'Roof slab', 0, 12, [6]], ['Structure', 'Structure complete', 0, 0, [7], 14],
+      ['Services', 'Electrical wiring', 0, 14, [8]], ['Services', 'Plumbing', 0, 14, [8]],
+      ['Finishing', 'Plastering', 0, 20, [9, 10]], ['Finishing', 'Flooring and tiles', 0, 18, [11]], ['Finishing', 'Doors and windows', 0, 10, [11]], ['Finishing', 'Kitchen and bathrooms', 0, 14, [12]], ['Finishing', 'Painting', 0, 15, [12, 13]],
+      ['Handover', 'Final checks and repairs', 0, 6, [14, 15]], ['Handover', 'Move in', 0, 0, [16]]] },
+    project: { name: 'Small project', hint: 'Plan, do, review, finish', ask: 'Start date', ahead: 0, skip: 2, tasks: [
+      ['Plan', 'Define goal and scope', 0, 2], ['Plan', 'List work and costs', 0, 2, [0]], ['Plan', 'Plan agreed', 0, 0, [1]],
+      ['Do', 'Gather what is needed', 0, 3, [2]], ['Do', 'Main work', 0, 10, [3]], ['Do', 'Review progress', 0, 1, [4]],
+      ['Finish', 'Fix remaining items', 0, 3, [5]], ['Finish', 'Project complete', 0, 0, [6]]] },
+  };
+  const newTask = o => ({ id: uid(), name: '', phase: '', ms: false, start: today(), days: 1, deps: [], lag: 0, done: 0, cost: 0, spent: 0, who: '', notes: '', ...o });
+
+  function create(key, name, date, budget, now = today()) {
+    const T = TEMPLATES[key], first = Math.min(0, ...T.tasks.map(t => t[2]));
+    // If the event is close, squeeze the preparation into the time that is left instead of starting in the past.
+    const room = date - now, k = T.event && first < 0 && room < -first ? Math.max(0, room) / -first : 1;
+    const tasks = T.tasks.map(([phase, nm, off, days, , lag]) => {
+      const o = off < 0 ? Math.min(-1, Math.round(off * k)) : off;
+      const d = off < 0 && days ? Math.max(1, Math.min(Math.round(days * k), -o)) : days;
+      return newTask({ phase, name: nm, start: date + o, days: Math.max(1, d), ms: !days, lag: lag || 0 });
+    });
+    T.tasks.forEach((t, i) => tasks[i].deps = (t[4] || []).map(j => tasks[j].id));
+    return { id: uid(), name, type: key, budget: budget || 0, skip: T.skip || 0, tasks, costs: [], updated: Date.now() };
+  }
+
+  // ---- Import: rebuild every record from known fields, so a damaged or foreign file cannot break the app ----
+  const str = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
+  const num = (v, lo, hi, def = lo) => { v = Number(v); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : def; };
+  const okId = v => typeof v === 'string' && /^[\w-]{1,40}$/.test(v);
+  function clean(p) {
+    if (!p || typeof p !== 'object' || !Array.isArray(p.tasks)) throw Error('Not a planner project');
+    const ids = new Set();
+    const tasks = p.tasks.slice(0, 2000).filter(t => t && typeof t === 'object').map(t => {
+      const id = okId(t.id) && !ids.has(t.id) ? t.id : uid(); ids.add(id);
+      return { id, name: str(t.name, 200) || 'Untitled', phase: str(t.phase, 60).trim(), ms: !!t.ms, start: Math.round(num(t.start, MIN_D, MAX_D, today())), days: Math.round(num(t.days, 1, 3650)),
+        deps: Array.isArray(t.deps) ? [...new Set(t.deps.filter(okId))] : [], lag: Math.round(num(t.lag, 0, 365)), done: Math.round(num(t.done, 0, 100)), cost: num(t.cost, 0, 1e12), spent: num(t.spent, 0, 1e12), who: str(t.who, 80), notes: str(t.notes, 5000) };
+    });
+    const out = { id: okId(p.id) ? p.id : uid(), name: str(p.name, 120) || 'Untitled plan', type: TEMPLATES[p.type] ? p.type : 'blank', budget: num(p.budget, 0, 1e12), skip: Math.round(num(p.skip, 0, 2)), tasks,
+      costs: (Array.isArray(p.costs) ? p.costs : []).slice(0, 2000).filter(c => c && typeof c === 'object').map(c => ({ id: okId(c.id) ? c.id : uid(), name: str(c.name, 200) || 'Untitled', cost: num(c.cost, 0, 1e12), spent: num(c.spent, 0, 1e12) })), updated: num(p.updated, 0, 1e14, Date.now()) };
+    // Drop links to missing tasks and any link that would make a circle.
+    const want = new Map(tasks.map(t => [t.id, t.deps])); tasks.forEach(t => t.deps = []);
+    for (const t of tasks) for (const d of want.get(t.id)) if (ids.has(d) && !followers(out, t.id).has(d)) t.deps.push(d);
+    return out;
+  }
+  function parseFile(text) {
+    const j = JSON.parse(text);
+    if (!j || j.app !== 'my-planner' || !Array.isArray(j.projects)) throw Error('Not a planner file');
+    return { projects: j.projects.map(clean), backup: j.kind === 'backup' };
+  }
+  const toFile = (projects, kind) => JSON.stringify({ app: 'my-planner', version: 1, kind, projects }, null, 1);
+
+  function csv(p, now = today()) {
+    const st = stats(p, now), L = { done: 'Done', late: 'Late', active: 'In progress', next: 'Not started' }, name = new Map(p.tasks.map(t => [t.id, t.name]));
+    // A leading =, +, - or @ would run as a formula in Excel, so such text gets an apostrophe.
+    const q = v => { if (typeof v === 'number') return String(v); v = String(v); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    const rows = [['Phase', 'Task', 'Type', 'Start', 'Finish', 'Days', 'Progress %', 'Status', 'Starts after', 'Person', 'Planned cost', 'Spent', 'Notes']];
+    for (const g of st.phases) for (const t of g.tasks) { const r = st.sch.get(t.id); rows.push([g.name, t.name, t.ms ? 'Milestone' : 'Task', toISO(r.s), toISO(r.e), t.ms ? 0 : t.days, t.done, L[status(t, r, now)], t.deps.map(d => name.get(d)).join('; '), t.who, t.cost, t.spent, t.notes]); }
+    for (const c of p.costs) rows.push(['Other costs', c.name, 'Cost', '', '', '', '', '', '', '', c.cost, c.spent, '']);
+    rows.push(['', 'Total', '', '', '', '', '', '', '', '', st.planned, st.spent, '']);
+    return '\ufeff' + rows.map(r => r.map(q).join(',')).join('\r\n');
+  }
+  return { toISO, fromISO, today, dow, uid, isWork, nextWork, endOf, countDays, schedule, followers, status, stats, shift, TEMPLATES, newTask, create, clean, parseFile, toFile, csv };
+})();
+if (typeof module !== 'undefined') module.exports = Core;

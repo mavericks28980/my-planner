@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No permissions are requested, not even internet access. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.myplanner">
+    <application android:label="My Planner" android:icon="@mipmap/ic_launcher" android:theme="@style/App"
+        android:allowBackup="false" android:enableOnBackInvokedCallback="false">
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|density"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter android:label="Open in My Planner">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="application/json" />
+            </intent-filter>
+            <intent-filter android:label="Open in My Planner">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/json" />
+            </intent-filter>
+        </activity>
+        <provider android:name=".ShareProvider" android:authorities="app.myplanner.share"
+            android:exported="false" android:grantUriPermissions="true" />
+    </application>
+</manifest>
