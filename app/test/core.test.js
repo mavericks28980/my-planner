@@ -26,9 +26,9 @@ test('templates: valid links, nothing in the past, events stay on their day', ()
   for (const k in C.TEMPLATES) for (const room of [0, 1, 3, 10, 30, 90]) {
     const p = C.create(k, 'x', now + room, 0, now), s = C.schedule(p);
     A.deepEqual(C.clean(p).tasks.map(t => t.deps), p.tasks.map(t => t.deps));
-    const ev = p.tasks.find(t => /^(Birthday party|Departure)$/.test(t.name)); if (ev) A.equal(s.get(ev.id).s, now + room);
+    const ev = p.tasks.find(t => t.id === p.event); A.equal(!!ev, !!C.TEMPLATES[k].event); if (ev) A.ok(ev.ms); if (ev) A.equal(s.get(ev.id).s, now + room);
     if (room >= 3) for (const t of p.tasks) A.ok(s.get(t.id).s >= now, k + room + t.name);
-    if (ev && room >= 10) for (const t of p.tasks.slice(0, p.tasks.indexOf(ev))) A.ok(s.get(t.id).e <= now + room, `${k} ${room} ${t.name}`);
+    if (ev && room >= 10) for (const t of p.tasks.filter((t, i) => C.TEMPLATES[k].tasks[i][2] < 0)) A.ok(s.get(t.id).e <= now + room, `${k} ${room} ${t.name}`);
   }
 });
 test('import rejects foreign files, repairs bad values', () => {
@@ -85,4 +85,37 @@ test('history from version 1.1 starts on the day of the update', () => {
   const p = C.clean({ tasks: [{ id: 'a', name: 'A', start: 20000, days: 5, done: 100, fin: 20003, spent: 9 }, { id: 'b', start: 20000, days: 20, done: 50 }] });
   A.equal(p.since, null); A.equal(C.track(p, 20010), true); const r = C.asOf(p, 20005, 20010); A.deepEqual([r.known, ...r.plan.tasks.map(t => t.done)], [false, 100, 0]);
   A.deepEqual(C.clean({ tasks: [{ log: [[20005, 10, 0], [20004, 5, 0], ['x'], [20006, 900, -1]] }] }).tasks[0].log, [[20005, 10, 0], [20006, 100, 0]]);
+});
+test('templates: New project first, Event second, every other one has activities and milestones', () => {
+  const k = Object.keys(C.TEMPLATES); A.deepEqual(k.slice(0, 2), ['blank', 'event']); A.equal(C.TEMPLATES.blank.tasks.length, 0);
+  for (const x of k.slice(1)) { const T = C.TEMPLATES[x].tasks; A.ok(T.filter(t => t[3]).length >= 5 && T.filter(t => !t[3]).length >= 2, x); A.equal(new Set(T.map(t => t[1])).size, T.length, x); }
+});
+test('left-out activities: links jump over them', () => {
+  const T = C.TEMPLATES.reno.tasks, all = new Set(T.keys()); all.delete(2); all.delete(3);
+  const p = C.create('reno', 'x', 21000, 0, 21000, all), by = n => p.tasks.find(t => t.name === n); A.equal(p.tasks.length, T.length - 2);
+  A.deepEqual(by('Contractor agreed').deps, [by('Set the budget').id]); C.schedule(p);
+  const e = new Set(C.TEMPLATES.event.tasks.keys()); e.delete(C.TEMPLATES.event.event); A.equal(C.create('event', 'x', 21000, 0, 20900, e).event, null);
+});
+test('outlook: late, early, at risk, budget', () => {
+  const p = mk([{ id: 'a', start: 20000, days: 4 }, { id: 'b', deps: ['a'], days: 4 }]), k = n => { const o = C.outlook(p, n); return [o.kind, o.days]; };
+  A.equal(C.outlook(mk([])), null); A.deepEqual(k(19990), ['wait', 0]); A.deepEqual(k(20000), ['ok', 0]);
+  A.deepEqual(k(20006), ['late', 3]); // a is unfinished, so b can only start tomorrow
+  p.end = 20012; A.deepEqual(k(20006), ['risk', 0]); A.deepEqual(k(20010), ['late', 2]); p.end = null;
+  C.lockPlan(p); p.tasks[0].done = 100; p.tasks[0].fin = 20001; A.deepEqual(k(20002), ['early', -2]);
+  p.tasks[1].done = 100; p.tasks[1].fin = 20009; A.deepEqual(k(20010), ['done', 2]);
+  const m = (o, budget) => { const r = C.outlook(mk([{ start: 20000, ...o }], { budget }), 20000).money; return [r.kind, r.diff, r.of]; };
+  A.deepEqual(m({}, 500), ['none', 500, 'budget']); A.deepEqual(m({ cost: 100, spent: 130 }, 0), ['over', -30, 'plan']); A.deepEqual(m({ cost: 100, done: 100, spent: 80 }, 0), ['under', 20, 'plan']); A.deepEqual(m({ cost: 100 }, 90), ['over', -10, 'budget']); A.equal(m({ cost: 100 }, 0)[0], 'even');
+});
+test('outlook: preparations that run past the event', () => {
+  const p = mk([{ id: 'a', start: 20000, days: 2 }, { id: 'b', deps: ['a'], days: 5 }, { id: 'v', ms: true, start: 20008 }, { id: 'z', start: 20020 }], { event: 'v' });
+  A.equal(C.outlook(p, 20000).kind, 'ok'); const o = C.outlook(p, 20005); A.deepEqual([o.kind, o.days, o.event], ['late', 2, 20008]);
+  A.equal(C.clean(p).event, 'v'); A.equal(C.clean({ ...p, event: 'nope' }).event, null);
+});
+test('milestones are reached by themselves and reopen', () => {
+  const p = mk([{ id: 'a', start: 20000, done: 100, fin: 20000 }, { id: 'b', start: 20000, days: 2 }, { id: 'm', ms: true, deps: ['a', 'b'] }, { id: 'n', ms: true, deps: ['m'] }, { id: 'l', ms: true, deps: ['m'], lag: 9 }]), [a, b, m, n, l] = p.tasks;
+  A.deepEqual(C.settle(p, a, 20003), []); b.done = 100; b.fin = 20003; A.deepEqual(C.settle(p, b, 20003).map(t => t.id), ['m', 'n']); A.equal(m.fin, 20003); A.equal(l.done, 0);
+  a.done = 0; C.settle(p, a, 20003); A.deepEqual([m.done, n.done, m.fin], [0, 0, null]);
+});
+test('a milestone waiting for overdue work is not counted twice', () => {
+  const p = mk([{ id: 'a', start: 20000 }, { id: 'm', ms: true, deps: ['a'] }, { id: 'x', ms: true, start: 20001 }]), st = C.stats(p, 20005); A.equal(st.n.late, 3); A.equal(st.overdue, 2);
 });

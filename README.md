@@ -1,6 +1,6 @@
 # My Planner
 
-A small offline planner for Android 8 and later: tasks, milestones, linked dates, fixed or flexible end dates, people, costs, Gantt chart, dashboard and progress report.
+A small offline planner for Android 8 and later: ready-made projects (events, weddings, vacations, moving, renovation, exams and more), tasks, milestones, costs, and one Status screen that says whether you are late or early and over or under budget.
 
 ## Install
 
@@ -10,12 +10,15 @@ A small offline planner for Android 8 and later: tasks, milestones, linked dates
 
 ## Good to know
 
-- Plans live only on the phone. Uninstalling the app erases them. Use Settings, Back up all plans.
+- Plans live only on the phone. Uninstalling the app erases them. Use Settings, Back up all projects.
 - To move plans to another phone, open the backup file there with My Planner.
-- The Gantt chart compares now with the original plan. The original dates are saved when you record your first progress, or when you tap "Save plan". Grey bars are the original plan, coloured bars are the dates now, and the dark part is done.
+- "Late" and "early" compare the expected finish with your original dates, or with your end date if you fixed one. The original dates are saved when you record your first progress. Overdue tasks are taken to finish today, and tasks that wait for them move too.
+- "Over" and "under budget" compare the likely total (money spent, plus what is still to pay) with your budget, or with the planned costs if there is no budget.
+- A milestone that waits for other tasks is reached by itself when they are all done.
+- The Gantt chart is under Share, as a timeline picture and in the full PDF.
 - The progress report works for any date. Past dates use the daily history that the app keeps from version 1.2 on; future dates are a forecast from the current dates and planned costs.
 - When you mark a task as done, tasks that wait for it follow the real finish date. You can correct that date in the task.
-- The People tab shows who is busy, free or double-booked within one plan, and offers unassigned tasks that fit into free time.
+- The People screen (Status, More) shows who is busy, free or double-booked within one plan, and offers unassigned tasks that fit into free time.
 - When a task runs late, open it and tap "Still working, finish today", or change its finish date. Tasks that wait for it move too.
 
 ## Changing the app
